@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI 参会测试会议</title>
+<style>
+  body { font-family: "Microsoft YaHei", sans-serif; margin: 20px; background: #f5f6fa; color: #333; }
+  .card { background: #fff; border-radius: 12px; padding: 20px; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+  h1 { margin: 0 0 8px; font-size: 22px; }
+  .status-line { font-size: 16px; margin-bottom: 12px; }
+  #status { font-weight: bold; color: #888; }
+  #status.joined { color: #16a34a; }
+  #status.failed { color: #dc2626; }
+  button { font-size: 16px; padding: 10px 28px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; cursor: pointer; }
+  button:disabled { background: #9ca3af; cursor: not-allowed; }
+  .meter { width: 300px; height: 18px; background: #e5e7eb; border-radius: 9px; overflow: hidden; margin-top: 6px; }
+  #mic-level { height: 100%; width: 0%; background: linear-gradient(90deg,#22c55e,#eab308,#ef4444); transition: width .08s; }
+  #speaker-box { font-size: 15px; min-height: 24px; color: #2563eb; font-weight: bold; }
+  #log { height: 220px; overflow-y: auto; background: #111827; color: #d1d5db; border-radius: 8px; padding: 12px; font-size: 12px; font-family: Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+  .lbl { color: #6b7280; font-size: 13px; margin-bottom: 4px; }
+  #speakers select { padding: 6px 10px; border-radius: 6px; border: 1px solid #d1d5db; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1 id="room-title">__ROOM_TITLE__</h1>
+    <div class="status-line">状态：<span id="status">未加入</span></div>
+    <div class="status-line">麦克风：<span id="mic-status">未授权</span></div>
+    <button id="join-btn">加入会议</button>
+    <div class="lbl" style="margin-top:14px">我的麦克风电平（发言时跳动）：</div>
+    <div class="meter"><div id="mic-level"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="lbl">其他参会人</div>
+    <div id="speaker-box">（尚未加入会议）</div>
+    <div style="margin-top:8px"><select id="speakers"></select></div>
+  </div>
+
+  <div class="card">
+    <div class="lbl">会议事件日志</div>
+    <pre id="log"></pre>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+  var MANIFEST = __SPEAKER_MANIFEST__;   // [{name, url}]
+  var STATUS = { idle: "未加入", joined: "已加入", failed: "授权失败" };
+  var state = "idle";
+  var micStream = null, audioCtx = null, analyser = null, scriptNode = null;
+  var speakerIdx = 0, playing = false, playCount = 0;
+  var micActiveSince = 0, micActive = false;
+  var joinBtn = document.getElementById("join-btn");
+  var statusEl = document.getElementById("status");
+  var micStatusEl = document.getElementById("mic-status");
+  var micLevelEl = document.getElementById("mic-level");
+  var speakerBox = document.getElementById("speaker-box");
+  var logEl = document.getElementById("log");
+  var speakersSel = document.getElementById("speakers");
+
+  var logBuf = [];
+  var logTimer = null;
+  function log(evt, detail) {
+    logBuf.push({ evt: evt, detail: detail, ts: new Date() });
+    if (!logTimer) logTimer = setTimeout(flushLog, 200);
+  }
+  function flushLog() {
+    logTimer = null;
+    if (!logBuf.length) return;
+    var d = new Date();
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    var lines = [];
+    for (var i = 0; i < logBuf.length; i++) {
+      var e = logBuf[i];
+      var t = e.ts;
+      lines.push("[" + pad(t.getHours()) + ":" + pad(t.getMinutes()) + ":" + pad(t.getSeconds()) +
+                 "." + pad(t.getMilliseconds()) + "] " + e.evt +
+                 (e.detail !== undefined ? " | " + e.detail : ""));
+    }
+    logBuf = [];
+    logEl.textContent += lines.join("\n") + "\n";
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function setStatus(s) {
+    statusEl.textContent = s;
+    statusEl.className = s === STATUS.joined ? "joined" : (s === STATUS.failed ? "failed" : "");
+  }
+
+  function buildSpeakerList() {
+    speakersSel.innerHTML = "";
+    MANIFEST.forEach(function (m, i) {
+      var opt = document.createElement("option");
+      opt.value = i; opt.textContent = m.name;
+      speakersSel.appendChild(opt);
+    });
+  }
+  function highlightSpeaker(i) {
+    if (speakersSel && speakersSel.options[i]) speakersSel.selectedIndex = i;
+  }
+
+  function playQueue() {
+    if (state !== "joined" || MANIFEST.length === 0) return;
+    var m = MANIFEST[speakerIdx % MANIFEST.length];
+    speakerIdx++;
+    playing = true;
+    playCount++;
+    highlightSpeaker(speakerIdx - 1);
+    speakerBox.textContent = "正在发言：" + m.name + "（累计 " + playCount + " 段）";
+    log("speaker_play", speakerIdx + "|" + m.name);
+    var audio = new Audio(m.url);
+    audio.onended = function () {
+      playing = false;
+      log("speaker_end", m.name);
+      setTimeout(playQueue, 800);
+    };
+    audio.onerror = function () {
+      log("speaker_error", m.name + " 播放失败");
+      setTimeout(playQueue, 2000);
+    };
+    audio.play();
+  }
+
+  function startMicAnalysis(stream) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    var src = audioCtx.createMediaStreamSource(stream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 1024;
+    // ScriptProcessor 保持音频图活跃，避免注入音频被丢弃（必须真正连到
+    // destination 才会被渲染；这里经 0 增益静音节点连接，可闻输出为零）。
+    scriptNode = audioCtx.createScriptProcessor(4096, 1, 1);
+    scriptNode.onaudioprocess = function (e) {
+      var out = e.outputBuffer.getChannelData(0);
+      for (var i = 0; i < out.length; i++) out[i] = 0;
+    };
+    var silent = audioCtx.createGain();
+    silent.gain.value = 0;
+    src.connect(analyser);
+    analyser.connect(scriptNode);
+    src.connect(scriptNode);
+    scriptNode.connect(silent);
+    silent.connect(audioCtx.destination);
+
+    var buf = new Float32Array(analyser.fftSize);
+    var last = 0;
+    function sample() {
+      if (state !== "joined") return;
+      analyser.getFloatTimeDomainData(buf);
+      var sum = 0;
+      for (var i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      var rms = Math.sqrt(sum / buf.length);
+      var pct = Math.min(100, rms * 800);
+      micLevelEl.style.width = pct.toFixed(1) + "%";
+      var now = Date.now();
+      if (rms > 0.02 && !micActive) {
+        micActive = true; micActiveSince = now;
+        log("mic_input", "rms=" + rms.toFixed(4));
+      } else if (rms > 0.02) {
+        micActiveSince = now;
+      } else if (micActive && now - micActiveSince > 1000) {
+        micActive = false;
+        log("mic_input_end", "");
+      }
+    }
+    // 200ms 采样一次，避免每帧 rAF 持续压主线程（曾导致渲染进程崩溃、截图超时）
+    setInterval(sample, 200);
+  }
+
+  joinBtn.addEventListener("click", function () {
+    log("join_clicked", "button=#join-btn");
+    joinBtn.disabled = true;
+    setStatus("正在加入…");
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      micStream = stream;
+      micStatusEl.textContent = "已授权";
+      log("mic_granted", "track.active=" + stream.getAudioTracks()[0].readyState);
+      state = "joined";
+      setStatus(STATUS.joined);
+      log("joined", "开始播放模拟参会人语音");
+      startMicAnalysis(stream);
+      playQueue();
+    }).catch(function (err) {
+      state = "failed";
+      setStatus(STATUS.failed);
+      log("mic_error", String(err));
+      joinBtn.disabled = false;
+    });
+  });
+
+  buildSpeakerList();
+  log("page_ready", "speakers=" + MANIFEST.length);
+})();
+</script>
+</body>
+</html>

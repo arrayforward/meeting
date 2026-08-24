@@ -1,0 +1,135 @@
+syntax = "proto3";
+
+package asr.v1;
+
+// =========================================================
+//  ASR gRPC service
+// =========================================================
+service ASR {
+  // 双工流：客户端持续发 AudioRequest，服务端持续回 RecognitionResult
+  rpc StreamingRecognize (stream AudioRequest) returns (stream RecognitionResult);
+
+  // 整段一次性：单请求单结果
+  rpc RecognizeOnce (AudioRequest) returns (RecognitionResult);
+
+  // 说话人声纹管理（闭集预注册）
+  rpc RegisterSpeaker (RegisterRequest) returns (RegisterResponse);
+  rpc ListSpeakers    (Empty)            returns (SpeakerList);
+  rpc DeleteSpeaker   (SpeakerName)      returns (Empty);
+
+  // 健康检查
+  rpc HealthCheck (Empty) returns (HealthStatus);
+}
+
+// =========================================================
+//  鉴权（统一放在 metadata；消息体里也带一份方便调试）
+// =========================================================
+message AuthMeta {
+  string token = 1;        // 与 metadata "authorization" 等价
+}
+
+// =========================================================
+//  通用
+// =========================================================
+message Empty {}
+
+message HealthStatus {
+  bool   ok = 1;
+  string version = 2;
+  int64  uptime_seconds = 3;
+  string model = 4;
+}
+
+// =========================================================
+//  音频输入
+// =========================================================
+message AudioChunk {
+  bytes audio = 1;         // int16 LE mono PCM
+}
+
+message SessionMeta {
+  string session_id      = 1;
+  string language        = 2;   // "zh" / "auto"
+  int32  sample_rate     = 3;   // 默认 16000
+  string speaker_id_hint = 4;   // 客户端给定的说话人 ID 提示
+  int32  chunk_ms        = 5;   // 客户端建议的 chunk 时长
+  AuthMeta auth          = 6;
+  bool   enable_denoise  = 7;   // 客户端可选：本 session 启用 GTCRN 降噪
+  bool   enable_aec      = 8;   // 预留：未来回声消除
+}
+
+message AudioRequest {
+  // 一条消息要么是 meta（首条），要么是 audio chunk
+  oneof payload {
+    SessionMeta meta = 1;
+    AudioChunk  audio = 2;
+  }
+}
+
+// =========================================================
+//  输出
+// =========================================================
+message RecognitionResult {
+  string session_id = 1;
+  bool   is_final   = 2;
+  bool   success    = 3;
+  string error      = 4;
+  repeated Sentence sentences = 5;
+  string full_text  = 6;
+  string speaker_id = 7;     // 注册姓名
+  float  speaker_score = 8;  // cosine 相似度
+}
+
+message Sentence {
+  string text         = 1;
+  int32  start_ms     = 2;
+  int32  end_ms       = 3;
+  float  confidence   = 4;
+  string speaker      = 5;
+  float  speaker_score = 6;
+  repeated WordTiming words = 7;
+}
+
+message WordTiming {
+  string word = 1;
+  int32  start_ms = 2;
+  int32  end_ms = 3;
+  float  confidence = 4;
+}
+
+// =========================================================
+//  说话人注册 / 管理
+// =========================================================
+message RegisterRequest {
+  string name = 1;
+  repeated AudioSample samples = 2; // 至少一段注册样本
+  bool   overwrite = 3;
+  AuthMeta auth    = 4;
+}
+
+message AudioSample {
+  int32  sample_rate = 1;
+  bytes  audio = 2;       // int16 LE mono
+  AuthMeta auth = 3;
+}
+
+message RegisterResponse {
+  string speaker_id = 1;
+  int32  samples_accepted = 2;
+  bool   success = 3;
+  string message = 4;
+}
+
+message SpeakerName {
+  string name = 1;
+  AuthMeta auth = 2;
+}
+
+message SpeakerEntry {
+  string speaker_id = 1;
+  int64  created_at = 2;
+}
+
+message SpeakerList {
+  repeated SpeakerEntry speakers = 1;
+}

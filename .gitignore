@@ -1,0 +1,10 @@
+# 构建产物
+bin/
+.tools/
+
+# 运行产物
+out/
+
+# 本地配置与凭据（模板见 config.env.example）
+config.env
+token.txt
