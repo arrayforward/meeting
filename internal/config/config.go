@@ -29,8 +29,8 @@ type Config struct {
 
 	SpeakerScript string
 
-	HTTPTimeout time.Duration
-	FeinoTimeout time.Duration
+	HTTPTimeout  time.Duration // 预留，当前未使用（mcp 客户端硬编码 120s）
+	FeinoTimeout time.Duration // 预留，当前未使用（gRPC 调用各自带 ctx 超时）
 }
 
 func env(key, def string) string {

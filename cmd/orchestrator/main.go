@@ -30,7 +30,7 @@ import (
 )
 
 func main() {
-	httpAddr := flag.String("http", ":8080", "HTTP 控制服务监听地址（空=关闭）")
+	httpAddr := flag.String("http", ":8080", "HTTP 控制服务监听地址（仅在未提供 --url 时生效）")
 	meetingURL := flag.String("url", "", "会议网址（留空：HTTP 模式等待人工输入，或生成测试会议页）")
 	dryRun := flag.Bool("dry-run", false, "只跑 ASR→feino，不合成不注入")
 	speakOnly := flag.String("speak-only", "", "只合成并注入这句话后退出")

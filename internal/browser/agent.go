@@ -130,8 +130,9 @@ func (a *Agent) JoinMeeting(ctx context.Context, pageURL string) error {
 	return nil
 }
 
-// machineJoined 用 evaluate 零成本检查页面是否已加入。
-// 返回 (是否已加入, 页面是否支持该检查)；通用会议页无 #status 时 ok=false。
+// machineJoined 用 evaluate 零成本检查自定义会议页是否已「已加入」。
+// 返回 (是否已加入, 检查是否成功执行)；仅 evaluate 报错时 ok=false。
+// 页面无 #status 时 JS 返回 null，joined=false、ok=true（不中断循环）。
 func (a *Agent) machineJoined(ctx context.Context) (bool, bool) {
 	out, err := a.mcp.Evaluate(ctx,
 		"(()=>{const el=document.querySelector('#status');return el?el.textContent:null})()")
